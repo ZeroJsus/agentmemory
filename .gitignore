@@ -29,3 +29,14 @@ integrations/hermes/__pycache__/
 eval/reports/
 # LongMemEval download is 278MB; fetched on demand
 eval/data/longmemeval/
+.codex-home
+docs/api
+docs/architecture
+docs/business-logic
+docs/decisions
+docs/vision
+docs/guides
+docs/README.md
+openspec
+scripts/codex-project.sh
+resources
