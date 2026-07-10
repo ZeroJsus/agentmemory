@@ -1,5 +1,9 @@
 # agentmemory — Agent Instructions
 
+## LANGUAGE
+
+使用中文与我沟通
+
 ## Architecture
 
 agentmemory is a persistent memory system for AI coding agents, built on iii-engine's three primitives (Worker/Function/Trigger). Everything goes through `registerFunction`/`registerTrigger`/`sdk.trigger()` — never bypass iii-engine with standalone SQLite or in-process alternatives.

@@ -513,12 +513,12 @@ export function registerApiTriggers(
 
   sdk.registerFunction("api::replay::import",
     async (
-      req: ApiRequest<{ path?: string; maxFiles?: number }>,
+      req: ApiRequest<{ path?: string; maxFiles?: number; projectPath?: string }>,
     ): Promise<Response> => {
       const authErr = checkAuth(req, secret);
       if (authErr) return authErr;
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const payload: { path?: string; maxFiles?: number } = {};
+      const payload: { path?: string; maxFiles?: number; projectPath?: string } = {};
       if (body.path !== undefined) {
         if (typeof body.path !== "string" || body.path.trim().length === 0) {
           return {
@@ -527,6 +527,18 @@ export function registerApiTriggers(
           };
         }
         payload.path = body.path.trim();
+      }
+      if (body.projectPath !== undefined) {
+        if (
+          typeof body.projectPath !== "string" ||
+          body.projectPath.trim().length === 0
+        ) {
+          return {
+            status_code: 400,
+            body: { error: "projectPath must be a non-empty string" },
+          };
+        }
+        payload.projectPath = body.projectPath.trim();
       }
       if (body.maxFiles !== undefined) {
         const n = body.maxFiles as number;

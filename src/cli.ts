@@ -182,9 +182,10 @@ Commands:
                      the engine was started natively but state file is missing).
   mcp                Start standalone MCP shim — opt-in surface for MCP-only clients
                      (Cursor, Gemini CLI, etc). REST always available at :3111.
-  import-jsonl [p]   Import Claude Code JSONL transcripts (default: ~/.claude/projects)
+  import-jsonl [p]   Import Claude Code/Codex JSONL transcripts (default: ~/.claude/projects)
                      --max-files <N> | --max-files=<N>: override scan cap (default 200, max 1000;
                      out-of-range is rejected; for trees >1000 files, batch by subdirectory)
+                     --project <path> | --project-current: only import sessions whose cwd matches a project path
 
 Options:
   --help, -h         Show this help
@@ -2661,10 +2662,34 @@ async function runImportJsonl(): Promise<void> {
   // 3112 into pathArg).
   const VALUE_FLAGS = new Set(["--port", "--tools"]);
   let maxFiles: number | undefined;
+  let projectPath: string | undefined;
   const tail = args.slice(1);
   const positional: string[] = [];
   for (let i = 0; i < tail.length; i++) {
     const a = tail[i]!;
+    if (a === "--project-current") {
+      projectPath = process.cwd();
+      continue;
+    }
+    if (a === "--project") {
+      const raw = tail[i + 1];
+      if (raw !== undefined && raw.trim().length > 0 && !raw.startsWith("-")) {
+        projectPath = raw;
+      } else {
+        p.log.warn("Ignoring --project: expected a non-empty path.");
+      }
+      i++;
+      continue;
+    }
+    if (a.startsWith("--project=")) {
+      const raw = a.slice("--project=".length).trim();
+      if (raw.length > 0) {
+        projectPath = raw;
+      } else {
+        p.log.warn("Ignoring --project=: expected a non-empty path.");
+      }
+      continue;
+    }
     if (a === "--max-files") {
       const raw = tail[i + 1];
       const parsed = raw !== undefined ? parseInt(raw, 10) : NaN;
@@ -2724,12 +2749,15 @@ async function runImportJsonl(): Promise<void> {
   const body: Record<string, unknown> = {};
   if (pathArg) body["path"] = pathArg;
   if (maxFiles !== undefined) body["maxFiles"] = maxFiles;
+  if (projectPath !== undefined) body["projectPath"] = projectPath;
 
   const headers: Record<string, string> = { "content-type": "application/json" };
   const secret = process.env["AGENTMEMORY_SECRET"];
   if (secret) headers["authorization"] = `Bearer ${secret}`;
 
-  p.log.info(`Importing JSONL from ${pathArg || "~/.claude/projects"}…`);
+  p.log.info(
+    `Importing JSONL from ${pathArg || "~/.claude/projects"}${projectPath ? ` for project ${projectPath}` : ""}…`,
+  );
   const spinner = p.spinner();
   spinner.start("scanning files");
 
@@ -2752,6 +2780,7 @@ async function runImportJsonl(): Promise<void> {
       traversalCapped?: boolean;
       maxFiles?: number;
       maxFilesUpperBound?: number;
+      filtered?: number;
     } = {};
     if (text.length > 0) {
       try {
@@ -2789,6 +2818,9 @@ async function runImportJsonl(): Promise<void> {
     spinner.stop(
       `imported ${json.imported ?? 0} file(s), ${json.observations ?? 0} observation(s) across ${json.sessionIds?.length || 0} session(s)`,
     );
+    if (projectPath && json.filtered !== undefined) {
+      p.log.info(`Skipped ${json.filtered} session file(s) outside ${projectPath}.`);
+    }
     if (json.truncated) {
       const cap = json.maxFiles ?? 200;
       const upper = json.maxFilesUpperBound ?? 1000;

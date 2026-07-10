@@ -44,6 +44,36 @@ describe("parseJsonlText", () => {
     expect(errObs?.toolOutput).toBe("exit 1");
   });
 
+  it("parses Codex session JSONL into replay observations", () => {
+    const out = parseJsonlText(fx("codex.jsonl"));
+    expect(out.sessionId).toBe("codex-session-1");
+    expect(out.project).toBe("codex-repo");
+    expect(out.cwd).toBe("/Users/alice/codex-repo");
+    expect(out.startedAt).toBe("2026-07-09T10:00:00.000Z");
+    expect(out.endedAt).toBe("2026-07-09T10:00:07.000Z");
+    expect(out.observations.map((o) => o.hookType)).toEqual([
+      "prompt_submit",
+      "stop",
+      "pre_tool_use",
+      "post_tool_use",
+      "pre_tool_use",
+      "post_tool_use",
+    ]);
+    expect(out.observations[0].userPrompt).toBe("Run the replay tests");
+    expect(out.observations[1].assistantResponse).toBe(
+      "I will run the focused tests.",
+    );
+    expect(out.observations[2].toolName).toBe("exec_command");
+    expect(out.observations[2].toolInput).toMatchObject({
+      cmd: "npm test -- test/replay.test.ts",
+    });
+    expect(out.observations[3].toolName).toBe("exec_command");
+    expect(out.observations[3].toolOutput).toBe("PASS test/replay.test.ts\n");
+    expect(out.observations[4].toolName).toBe("apply_patch");
+    expect(out.observations[4].toolInput).toContain("*** Begin Patch");
+    expect(out.observations[5].toolOutput).toBe("Patch applied");
+  });
+
   it("falls back to generated sessionId when missing", () => {
     const text = JSON.stringify({
       type: "user",
@@ -97,6 +127,20 @@ describe("parseJsonlText", () => {
     const out = parseJsonlText(text, "fb-used");
     expect(out.sessionId).toBe("fb-used");
   });
+
+  it("uses existing fallbacks for Codex entries missing metadata", () => {
+    const text = JSON.stringify({
+      type: "event_msg",
+      payload: { type: "user_message", message: "hi from codex" },
+    });
+    const out = parseJsonlText(text, "codex-fallback");
+    expect(out.sessionId).toBe("codex-fallback");
+    expect(out.cwd).toBe(process.cwd());
+    expect(out.startedAt).toBe(out.endedAt);
+    expect(out.observations).toHaveLength(1);
+    expect(out.observations[0].sessionId).toBe("codex-fallback");
+    expect(out.observations[0].userPrompt).toBe("hi from codex");
+  });
 });
 
 describe("projectTimeline", () => {
@@ -142,4 +186,3 @@ describe("projectTimeline", () => {
     expect(out.startedAt).toBe(out.endedAt);
   });
 });
-

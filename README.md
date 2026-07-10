@@ -485,11 +485,17 @@ On Windows / PowerShell, the equivalent cache clear is `Remove-Item -Recurse -Fo
 
 Every session agentmemory records is replayable. Open the viewer, pick the **Replay** tab, and scrub through the timeline: prompts, tool calls, tool results, and responses render as discrete events with play/pause, speed control (0.5×–4×), and keyboard shortcuts (space to toggle, arrows to step).
 
-Already have older Claude Code JSONL transcripts you want to bring in?
+Already have older Claude Code or Codex JSONL transcripts you want to bring in?
 
 ```bash
 # Import everything under the default ~/.claude/projects
 npx @agentmemory/agentmemory import-jsonl
+
+# Import Codex sessions
+npx @agentmemory/agentmemory import-jsonl ~/.codex/sessions
+
+# Import only Codex sessions whose cwd matches the current project
+npx @agentmemory/agentmemory import-jsonl ~/.codex/sessions --project-current
 
 # Or import a single file
 npx @agentmemory/agentmemory import-jsonl ~/.claude/projects/-my-project/abc123.jsonl

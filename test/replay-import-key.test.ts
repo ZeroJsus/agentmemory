@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -150,5 +150,95 @@ describe("import-jsonl re-key on parsed.sessionId (#775)", () => {
       .getSetCalls()
       .filter((c) => c.scope === KV.sessions && c.key === "sess-fresh");
     expect(sessionWrites.length).toBe(1);
+  });
+
+  it("imports Codex JSONL sessions into compressed replay observations", async () => {
+    const dir = join(tmpRoot, "codex");
+    require("node:fs").mkdirSync(dir, { recursive: true });
+    const fixture = readFileSync(
+      join(__dirname, "fixtures/jsonl/codex.jsonl"),
+      "utf-8",
+    );
+    writeFileSync(join(dir, "codex.jsonl"), fixture);
+
+    const kv = mockKV();
+    const sdk = mockSdk(kv);
+    registerReplayFunctions(sdk, kv as never);
+
+    const result = (await sdk.trigger("mem::replay::import-jsonl", {
+      path: dir,
+    })) as {
+      success: boolean;
+      imported?: number;
+      sessionIds?: string[];
+      observations?: number;
+    };
+
+    expect(result.success).toBe(true);
+    expect(result.imported).toBe(1);
+    expect(result.sessionIds).toEqual(["codex-session-1"]);
+    expect(result.observations).toBe(6);
+
+    const session = await kv.get<any>(KV.sessions, "codex-session-1");
+    expect(session).toMatchObject({
+      id: "codex-session-1",
+      project: "codex-repo",
+      cwd: "/Users/alice/codex-repo",
+      status: "completed",
+      observationCount: 6,
+      firstPrompt: "Run the replay tests",
+    });
+
+    const compressed = await kv.list<any>(KV.observations("codex-session-1"));
+    expect(compressed).toHaveLength(6);
+    expect(compressed.some((obs) => obs.narrative.includes("Run the replay tests"))).toBe(true);
+    expect(compressed.some((obs) => obs.narrative.includes("PASS test/replay.test.ts"))).toBe(true);
+
+    const crystals = await kv.list<any>(KV.crystals);
+    expect(crystals).toHaveLength(1);
+    expect(crystals[0]).toMatchObject({
+      sessionId: "codex-session-1",
+      project: "codex-repo",
+    });
+  });
+
+  it("filters imported Codex sessions by projectPath", async () => {
+    const dir = join(tmpRoot, "codex-filtered");
+    require("node:fs").mkdirSync(dir, { recursive: true });
+    const fixture = readFileSync(
+      join(__dirname, "fixtures/jsonl/codex.jsonl"),
+      "utf-8",
+    );
+    writeFileSync(join(dir, "codex-match.jsonl"), fixture);
+    writeFileSync(
+      join(dir, "codex-other.jsonl"),
+      fixture
+        .replaceAll("codex-session-1", "codex-session-2")
+        .replaceAll("/Users/alice/codex-repo", "/Users/alice/other-repo")
+        .replaceAll("codex-repo", "other-repo"),
+    );
+
+    const kv = mockKV();
+    const sdk = mockSdk(kv);
+    registerReplayFunctions(sdk, kv as never);
+
+    const result = (await sdk.trigger("mem::replay::import-jsonl", {
+      path: dir,
+      projectPath: "/Users/alice/codex-repo",
+    })) as {
+      success: boolean;
+      imported?: number;
+      filtered?: number;
+      sessionIds?: string[];
+      observations?: number;
+    };
+
+    expect(result.success).toBe(true);
+    expect(result.imported).toBe(1);
+    expect(result.filtered).toBe(1);
+    expect(result.sessionIds).toEqual(["codex-session-1"]);
+    expect(result.observations).toBe(6);
+    expect(await kv.get<any>(KV.sessions, "codex-session-1")).toBeTruthy();
+    expect(await kv.get<any>(KV.sessions, "codex-session-2")).toBeNull();
   });
 });

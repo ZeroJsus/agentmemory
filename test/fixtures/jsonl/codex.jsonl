@@ -1,0 +1,8 @@
+{"timestamp":"2026-07-09T10:00:00.000Z","type":"session_meta","payload":{"id":"codex-session-1","timestamp":"2026-07-09T10:00:00.000Z","cwd":"/Users/alice/codex-repo","originator":"codex_cli","cli_version":"0.1.0","source":"cli"}}
+{"timestamp":"2026-07-09T10:00:01.000Z","type":"turn_context","payload":{"cwd":"/Users/alice/codex-repo","model":"gpt-5","effort":"high"}}
+{"timestamp":"2026-07-09T10:00:02.000Z","type":"event_msg","payload":{"type":"user_message","message":"Run the replay tests","images":[]}}
+{"timestamp":"2026-07-09T10:00:03.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"I will run the focused tests."}]}}
+{"timestamp":"2026-07-09T10:00:04.000Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"npm test -- test/replay.test.ts\",\"yield_time_ms\":10000}","call_id":"call-1"}}
+{"timestamp":"2026-07-09T10:00:05.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call-1","output":"{\"output\":\"PASS test/replay.test.ts\\n\",\"metadata\":{\"exit_code\":0,\"duration_seconds\":1.2}}"}}
+{"timestamp":"2026-07-09T10:00:06.000Z","type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"call-2","name":"apply_patch","input":"*** Begin Patch\n*** Update File: src/replay/jsonl-parser.ts\n*** End Patch"}}
+{"timestamp":"2026-07-09T10:00:07.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call-2","output":"Patch applied"}}

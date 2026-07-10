@@ -287,7 +287,7 @@ export function registerReplayFunctions(sdk: ISdk, kv: StateKV): void {
   sdk.registerFunction(
     "mem::replay::import-jsonl",
     async (
-      data: { path?: string; maxFiles?: number } = {},
+      data: { path?: string; maxFiles?: number; projectPath?: string } = {},
     ): Promise<
       | {
           success: true;
@@ -299,6 +299,7 @@ export function registerReplayFunctions(sdk: ISdk, kv: StateKV): void {
           traversalCapped: boolean;
           maxFiles: number;
           maxFilesUpperBound: number;
+          filtered: number;
         }
       | { success: false; error: string }
     > => {
@@ -311,6 +312,17 @@ export function registerReplayFunctions(sdk: ISdk, kv: StateKV): void {
         ? join(homedir(), rawPath.slice(1))
         : rawPath;
       const abs = resolve(expanded);
+      let projectPath: string | undefined;
+      if (data.projectPath !== undefined) {
+        if (typeof data.projectPath !== "string" || data.projectPath.trim().length === 0) {
+          return { success: false, error: "projectPath must be a non-empty string" };
+        }
+        const rawProjectPath = data.projectPath.trim();
+        const expandedProjectPath = rawProjectPath.startsWith("~")
+          ? join(homedir(), rawProjectPath.slice(1))
+          : rawProjectPath;
+        projectPath = resolve(expandedProjectPath);
+      }
       if (isSensitive(abs)) {
         return { success: false, error: "refusing to process sensitive-looking path" };
       }
@@ -361,11 +373,14 @@ export function registerReplayFunctions(sdk: ISdk, kv: StateKV): void {
           traversalCapped,
           maxFiles,
           maxFilesUpperBound: MAX_FILES_UPPER_BOUND,
+          filtered: 0,
         };
       }
 
       const sessionIds: string[] = [];
       let observationCount = 0;
+      let importedFiles = 0;
+      let filtered = 0;
 
       for (const file of files) {
         if (isSensitive(file)) continue;
@@ -383,6 +398,10 @@ export function registerReplayFunctions(sdk: ISdk, kv: StateKV): void {
 
         const parsed = parseJsonlText(text, generateId("sess"));
         if (parsed.observations.length === 0) continue;
+        if (projectPath && resolve(parsed.cwd) !== projectPath) {
+          filtered++;
+          continue;
+        }
 
         const firstPromptObs = parsed.observations.find(
           (o) => typeof o.userPrompt === "string" && o.userPrompt.trim().length > 0,
@@ -443,6 +462,7 @@ export function registerReplayFunctions(sdk: ISdk, kv: StateKV): void {
           }),
         );
         observationCount += parsed.observations.length;
+        importedFiles++;
         sessionIds.push(parsed.sessionId);
 
         await deriveCrystalAndLessons(
@@ -458,13 +478,16 @@ export function registerReplayFunctions(sdk: ISdk, kv: StateKV): void {
       await safeAudit(kv, "import", "mem::replay::import-jsonl", sessionIds, {
         source: "jsonl",
         path: abs,
+        projectPath,
         files: files.length,
+        importedFiles,
+        filtered,
         observations: observationCount,
       });
 
       return {
         success: true,
-        imported: files.length,
+        imported: importedFiles,
         sessionIds,
         observations: observationCount,
         discovered,
@@ -472,6 +495,7 @@ export function registerReplayFunctions(sdk: ISdk, kv: StateKV): void {
         traversalCapped,
         maxFiles,
         maxFilesUpperBound: MAX_FILES_UPPER_BOUND,
+        filtered,
       };
     },
   );

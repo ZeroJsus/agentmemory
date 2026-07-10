@@ -5,12 +5,14 @@ interface JsonlEntry {
   type?: string;
   uuid?: string;
   sessionId?: string;
+  session_id?: string;
   timestamp?: string;
   cwd?: string;
   message?: {
     role?: string;
     content?: unknown;
   };
+  payload?: unknown;
   toolUseResult?: unknown;
   [k: string]: unknown;
 }
@@ -30,6 +32,25 @@ function deriveProject(cwd: string): string {
   return parts[parts.length - 1] || "unknown";
 }
 
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object"
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function parseJsonish(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
 function toText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -37,11 +58,31 @@ function toText(content: unknown): string {
   for (const item of content) {
     if (!item || typeof item !== "object") continue;
     const entry = item as Record<string, unknown>;
-    if (entry.type === "text" && typeof entry.text === "string") {
+    if (typeof entry.text === "string") {
       parts.push(entry.text);
     }
   }
   return parts.join("\n");
+}
+
+function outputValue(output: unknown): unknown {
+  const parsed = parseJsonish(output);
+  const record = asRecord(parsed);
+  if (record && typeof record["output"] === "string") return record["output"];
+  return parsed;
+}
+
+function isFailureOutput(output: unknown): boolean {
+  const parsed = parseJsonish(output);
+  const record = asRecord(parsed);
+  if (!record) return false;
+  if (record["is_error"] === true || record["isError"] === true) return true;
+  if (record["error"] !== undefined) return true;
+  const exitCode = record["exit_code"] ?? record["exitCode"];
+  if (typeof exitCode === "number" && exitCode !== 0) return true;
+  const metadata = asRecord(record["metadata"]);
+  const metadataExitCode = metadata?.["exit_code"] ?? metadata?.["exitCode"];
+  return typeof metadataExitCode === "number" && metadataExitCode !== 0;
 }
 
 function extractToolUses(content: unknown): Array<{ id: string; name: string; input: unknown }> {
@@ -96,11 +137,33 @@ export function parseJsonlText(text: string, fallbackSessionId?: string): Parsed
   let lastTs = "";
 
   const observations: RawObservation[] = [];
+  const callNames = new Map<string, string>();
+  const seenPrompts = new Set<string>();
+  const seenResponses = new Set<string>();
+  const fallbackTimestamp = new Date().toISOString();
 
   for (const entry of entries) {
+    const payload = asRecord(entry.payload);
+    const payloadType = asString(payload?.["type"]);
+
     if (entry.sessionId && !sessionId) sessionId = entry.sessionId;
+    if (entry.session_id && !sessionId) sessionId = entry.session_id;
+    if (!sessionId) {
+      const payloadSessionId =
+        asString(payload?.["sessionId"]) ??
+        asString(payload?.["session_id"]) ??
+        (entry.type === "session_meta" ? asString(payload?.["id"]) : undefined);
+      if (payloadSessionId) sessionId = payloadSessionId;
+    }
     if (entry.cwd && !cwd) cwd = entry.cwd;
-    const ts = entry.timestamp || new Date().toISOString();
+    if (!cwd) {
+      const payloadCwd = asString(payload?.["cwd"]);
+      if (payloadCwd) cwd = payloadCwd;
+    }
+    const ts =
+      asString(entry.timestamp) ??
+      asString(payload?.["timestamp"]) ??
+      fallbackTimestamp;
     if (!firstTs) firstTs = ts;
     lastTs = ts;
 
@@ -159,6 +222,105 @@ export function parseJsonlText(text: string, fallbackSessionId?: string): Parsed
           raw: { toolUseId: tool.id, entry },
         });
       }
+    } else if (entry.type === "event_msg" && payloadType === "user_message") {
+      const prompt = asString(payload?.["message"]) ?? toText(payload?.["content"]);
+      const normalized = prompt.trim();
+      if (normalized.length > 0 && !seenPrompts.has(normalized)) {
+        seenPrompts.add(normalized);
+        observations.push({
+          id: generateId("obs"),
+          sessionId: sessionId || "imported",
+          timestamp: ts,
+          hookType: "prompt_submit" as HookType,
+          userPrompt: prompt,
+          raw: entry,
+        });
+      }
+    } else if (entry.type === "event_msg" && payloadType === "agent_message") {
+      const response = asString(payload?.["message"]) ?? toText(payload?.["content"]);
+      const normalized = response.trim();
+      if (normalized.length > 0 && !seenResponses.has(normalized)) {
+        seenResponses.add(normalized);
+        observations.push({
+          id: generateId("obs"),
+          sessionId: sessionId || "imported",
+          timestamp: ts,
+          hookType: "stop" as HookType,
+          assistantResponse: response,
+          raw: entry,
+        });
+      }
+    } else if (entry.type === "response_item" && payloadType === "message") {
+      const codexText = toText(payload?.["content"]);
+      const normalized = codexText.trim();
+      const codexRole = asString(payload?.["role"]);
+      if (
+        codexRole === "user" &&
+        normalized.length > 0 &&
+        !seenPrompts.has(normalized)
+      ) {
+        seenPrompts.add(normalized);
+        observations.push({
+          id: generateId("obs"),
+          sessionId: sessionId || "imported",
+          timestamp: ts,
+          hookType: "prompt_submit" as HookType,
+          userPrompt: codexText,
+          raw: entry,
+        });
+      } else if (
+        codexRole === "assistant" &&
+        normalized.length > 0 &&
+        !seenResponses.has(normalized)
+      ) {
+        seenResponses.add(normalized);
+        observations.push({
+          id: generateId("obs"),
+          sessionId: sessionId || "imported",
+          timestamp: ts,
+          hookType: "stop" as HookType,
+          assistantResponse: codexText,
+          raw: entry,
+        });
+      }
+    } else if (
+      entry.type === "response_item" &&
+      (payloadType === "function_call" || payloadType === "custom_tool_call")
+    ) {
+      const callId = asString(payload?.["call_id"]) ?? asString(payload?.["id"]) ?? "";
+      const toolName = asString(payload?.["name"]) ?? "unknown";
+      if (callId) callNames.set(callId, toolName);
+      const input =
+        payloadType === "function_call"
+          ? parseJsonish(payload?.["arguments"])
+          : parseJsonish(payload?.["input"]);
+      observations.push({
+        id: generateId("obs"),
+        sessionId: sessionId || "imported",
+        timestamp: ts,
+        hookType: "pre_tool_use" as HookType,
+        toolName,
+        toolInput: input,
+        raw: { callId, entry },
+      });
+    } else if (
+      entry.type === "response_item" &&
+      (payloadType === "function_call_output" ||
+        payloadType === "custom_tool_call_output")
+    ) {
+      const callId = asString(payload?.["call_id"]) ?? asString(payload?.["id"]) ?? "";
+      observations.push({
+        id: generateId("obs"),
+        sessionId: sessionId || "imported",
+        timestamp: ts,
+        hookType: (isFailureOutput(payload?.["output"])
+          ? "post_tool_failure"
+          : "post_tool_use") as HookType,
+        toolName: callNames.get(callId),
+        toolInput: { toolUseId: callId },
+        toolOutput: outputValue(payload?.["output"]),
+        raw: entry,
+      });
     } else if (entry.type === "summary" || entry.type === "system") {
       // ignore meta entries
     }
@@ -169,7 +331,7 @@ export function parseJsonlText(text: string, fallbackSessionId?: string): Parsed
     if (obs.sessionId === "imported") obs.sessionId = effectiveSessionId;
   }
 
-  const nowIso = new Date().toISOString();
+  const nowIso = fallbackTimestamp;
   return {
     sessionId: effectiveSessionId,
     project: deriveProject(cwd),
